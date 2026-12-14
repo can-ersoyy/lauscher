@@ -1,0 +1,16 @@
+# Lauscher Configuration
+# Environment variables and .env override values defined here.
+
+# Speech-to-Text (faster-whisper)
+whisper_model = "small.en"
+whisper_device = "cuda"
+whisper_compute_type = "int8_float16"
+
+# Local LLM Reasoning (Ollama / OpenAI-compatible local server)
+llm_base_url = "http://127.0.0.1:11434"
+llm_model = "qwen2.5:3b-instruct-q4_K_M"
+llm_num_ctx = 4096
+
+# Pipeline Scheduling & Idle Sleep (0 MB active inference VRAM when dormant)
+insight_interval_sec = 20
+silence_sleep_sec = 45

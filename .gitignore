@@ -1,0 +1,10 @@
+# Virtual environments and tooling caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local secrets and runtime data (SQLite DB, transcripts)
+.env
+data/
