@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from html import escape
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QTextCursor
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -21,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from src.core.models import InsightCard
 from src.pipeline.engine import DisplayStatus
-from src.ui.theme import CATEGORY_COLOURS, STATUS_COLOURS
+from src.ui.theme import CATEGORY_COLOURS, LAUNCHER_SIZE, PANEL_RGBA, STATUS_COLOURS
 
 MAX_FEED_CARDS = 100
 
@@ -31,6 +32,65 @@ def format_timestamp(seconds: float | None) -> str:
         return ""
     total = int(seconds)
     return f"{total // 60:02d}:{total % 60:02d}"
+
+
+class LauncherDot(QWidget):
+    """Round, collapsed trigger: a translucent disc with a status-coloured dot.
+
+    A click (press + release without moving) emits ``clicked``. Dragging past the system drag
+    threshold hands the move to the compositor, so the dot can be parked anywhere on screen.
+    """
+
+    clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(LAUNCHER_SIZE, LAUNCHER_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._colour = STATUS_COLOURS[DisplayStatus.SLEEPING]
+        self._press_pos: QPointF | None = None
+        self._dragging = False
+
+    def set_status(self, status: DisplayStatus) -> None:
+        self._colour = STATUS_COLOURS[status]
+        self.setToolTip(f"Open Lauscher · {status.value}")
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        disc = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(255, 255, 255, 40), 1))
+        painter.setBrush(QColor(*PANEL_RGBA))
+        painter.drawEllipse(disc)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(self._colour))
+        painter.drawEllipse(QPointF(self.width() / 2, self.height() / 2), 6.0, 6.0)
+        painter.end()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = QPointF(event.position())
+            self._dragging = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._press_pos is not None and not self._dragging:
+            moved = (QPointF(event.position()) - self._press_pos).manhattanLength()
+            if moved >= QApplication.startDragDistance():
+                self._dragging = True
+                handle = self.window().windowHandle()
+                if handle is not None:
+                    handle.startSystemMove()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        was_click = self._press_pos is not None and not self._dragging
+        self._press_pos = None
+        self._dragging = False
+        super().mouseReleaseEvent(event)
+        if was_click and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
 
 
 class StatusPill(QFrame):

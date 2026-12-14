@@ -28,7 +28,7 @@ from src.pipeline.vad import SileroSpeechProbability, VadConfig
 from src.platform.linux.audio import LinuxAudioLoopbackProvider
 from src.platform.linux.window import QtOverlayWindowManager
 from src.ui.overlay import OverlayWidget
-from src.ui.theme import OVERLAY_WIDTH
+from src.ui.theme import LAUNCHER_SIZE
 
 logger = logging.getLogger("lauscher")
 
@@ -46,10 +46,11 @@ def _configure_logging() -> None:
 
 
 def _top_right(screen: QScreen | None) -> tuple[int, int]:
+    """Top-left point for the launcher dot, which starts in the top-right corner of the work area."""
     if screen is None:
         return (EDGE_MARGIN_PX, EDGE_MARGIN_PX)
     area = screen.availableGeometry()
-    return (area.right() - OVERLAY_WIDTH - EDGE_MARGIN_PX, area.top() + EDGE_MARGIN_PX)
+    return (area.right() - LAUNCHER_SIZE - EDGE_MARGIN_PX, area.top() + EDGE_MARGIN_PX)
 
 
 def _build_engine(

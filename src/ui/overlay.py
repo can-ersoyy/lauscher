@@ -8,7 +8,7 @@ from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Any
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPaintEvent,
+    QPen,
     QShowEvent,
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -31,15 +32,21 @@ from src.pipeline.engine import (
     TranscriptAdded,
 )
 from src.ui.theme import (
-    COLLAPSED_WIDTH,
+    LAUNCHER_SIZE,
+    MAX_OVERLAY_SIZE,
+    MIN_OVERLAY_HEIGHT,
+    MIN_OVERLAY_WIDTH,
     OVERLAY_HEIGHT,
     OVERLAY_WIDTH,
     PANEL_RADIUS,
     PANEL_RGBA,
+    RESIZE_GRIP_PX,
     STYLESHEET,
 )
 from src.ui.transcript_window import TRANSCRIPT_GAP_PX, TranscriptWindow
-from src.ui.widgets import InsightFeed, QuickAskDrawer, StatusPill
+from src.ui.widgets import InsightFeed, LauncherDot, QuickAskDrawer, StatusPill
+
+_EXPANDED_MARGINS = (14, 12, 14, 12)
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +67,32 @@ class _DraggableHeader(QWidget):
         super().mousePressEvent(event)
 
 
+class _ResizeGrip(QWidget):
+    """Bottom-right corner handle that resizes the frameless window via the compositor."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(RESIZE_GRIP_PX, RESIZE_GRIP_PX)
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        self.setToolTip("Drag to resize")
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(255, 255, 255, 90), 1.2))
+        size = float(self.width())
+        for offset in (4.0, 8.0):  # three short diagonal strokes pointing at the corner
+            painter.drawLine(QPointF(size - offset, size - 2), QPointF(size - 2, size - offset))
+        painter.end()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemResize(Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+        super().mousePressEvent(event)
+
+
 class _Banner(QLabel):
     """Error strip that dismisses itself when clicked."""
 
@@ -76,13 +109,18 @@ class _Banner(QLabel):
 
 
 class OverlayWidget(QWidget):
-    """The overlay UI. Engine events update it; user actions are forwarded to the engine."""
+    """The overlay UI. Engine events update it; user actions are forwarded to the engine.
+
+    Starts collapsed to a round launcher dot in the corner; clicking the dot expands the full panel,
+    and the header's "–" button collapses it back.
+    """
 
     def __init__(self, engine: LectureEngine, on_quit: Callable[[], None], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._engine = engine
         self._request_quit = on_quit
-        self._collapsed = False
+        self._collapsed = True  # the initial set_collapsed(True) below must not record the default size
+        self._expanded_size = (OVERLAY_WIDTH, OVERLAY_HEIGHT)  # remembered across collapse so resizes persist
         self._tasks: set[asyncio.Task[Any]] = set()
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -101,8 +139,8 @@ class OverlayWidget(QWidget):
         self._transcript_window.dismissed.connect(self._on_transcript_dismissed)
         self._transcript_wanted = False  # the user's choice; the window is hidden whenever the overlay is hidden
 
-        header = _DraggableHeader()
-        header_row = QHBoxLayout(header)
+        self._header = _DraggableHeader()
+        header_row = QHBoxLayout(self._header)
         header_row.setContentsMargins(0, 0, 0, 0)
         header_row.setSpacing(6)
         header_row.addWidget(self._pill)
@@ -126,16 +164,27 @@ class OverlayWidget(QWidget):
         body.addWidget(self._drawer)
         body.addWidget(self._ask_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(10)
-        root.addWidget(header)
-        root.addWidget(self._body, 1)
+        self._grip = _ResizeGrip()
+        grip_row = QHBoxLayout()
+        grip_row.setContentsMargins(0, 0, 0, 0)
+        grip_row.addStretch(1)
+        grip_row.addWidget(self._grip, 0, Qt.AlignmentFlag.AlignBottom)
+
+        self._dot = LauncherDot()
+        self._dot.clicked.connect(lambda: self.set_collapsed(False))
+
+        self._root = QVBoxLayout(self)
+        self._root.setSpacing(10)
+        self._root.addWidget(self._header)
+        self._root.addWidget(self._body, 1)
+        self._root.addLayout(grip_row)
+        self._root.addWidget(self._dot)
 
         self._pill.set_status(engine.status)
+        self._dot.set_status(engine.status)
         self._sync_pause_button(engine.status)
         engine.subscribe(self.handle_engine_event)
-        self.set_collapsed(False)
+        self.set_collapsed(True)
 
     @property
     def is_collapsed(self) -> bool:
@@ -148,6 +197,8 @@ class OverlayWidget(QWidget):
     # ------------------------------------------------------------------ painting
 
     def paintEvent(self, _event: QPaintEvent) -> None:
+        if self._collapsed:
+            return  # the launcher dot paints its own disc; the window background stays transparent
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
@@ -162,6 +213,7 @@ class OverlayWidget(QWidget):
     def handle_engine_event(self, event: EngineEvent) -> None:
         if isinstance(event, StatusChanged):
             self._pill.set_status(event.status)
+            self._dot.set_status(event.status)
             self._sync_pause_button(event.status)
         elif isinstance(event, InsightAdded):
             self._feed.add_card(event.card)
@@ -174,17 +226,31 @@ class OverlayWidget(QWidget):
     # ------------------------------------------------------------------ layout
 
     def set_collapsed(self, collapsed: bool) -> None:
-        """Collapse to the status pill (and an expand chevron), or restore the full panel."""
+        """Shrink to the round launcher dot, or expand to the full panel.
+
+        The top-right corner stays where it is, so the dot and the panel open from the same spot.
+        (Wayland may ignore the move; the window then grows from its current top-left.)
+        """
+        right = self.x() + self.width()
+        top = self.y()
+        if not self._collapsed and collapsed:
+            self._expanded_size = (self.width(), self.height())  # keep the user's chosen panel size
         self._collapsed = collapsed
+        self._header.setVisible(not collapsed)
         self._body.setVisible(not collapsed)
-        for widget in self._header_buttons:
-            widget.setVisible(not collapsed)
-        self._collapse_btn.setText("▸" if collapsed else "–")
-        self._collapse_btn.setToolTip("Expand" if collapsed else "Collapse")
+        self._grip.setVisible(not collapsed)
+        self._dot.setVisible(collapsed)
         if collapsed:
-            self.setFixedSize(COLLAPSED_WIDTH, self.sizeHint().height())
+            self._root.setContentsMargins(0, 0, 0, 0)
+            self.setFixedSize(LAUNCHER_SIZE, LAUNCHER_SIZE)
         else:
-            self.setFixedSize(OVERLAY_WIDTH, OVERLAY_HEIGHT)
+            self._root.setContentsMargins(*_EXPANDED_MARGINS)
+            self.setMaximumSize(MAX_OVERLAY_SIZE, MAX_OVERLAY_SIZE)
+            self.setMinimumSize(MIN_OVERLAY_WIDTH, MIN_OVERLAY_HEIGHT)
+            self.resize(*self._expanded_size)
+        self.move(right - self.width(), top)
+        self.update()
+        self._sync_transcript_window()
 
     # ------------------------------------------------------------------ actions
 

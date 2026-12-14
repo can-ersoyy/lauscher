@@ -48,6 +48,7 @@ class QtOverlayWindowManager(OverlayWindowManager):
         self._click_through = False
         self._focusable = True
         self._position: tuple[int, int] | None = None
+        self._placed = False
 
     @property
     def is_visible(self) -> bool:
@@ -67,8 +68,11 @@ class QtOverlayWindowManager(OverlayWindowManager):
 
     def show(self) -> None:
         window = self._require_window()
-        if self._position is not None:
+        # Apply the requested position only on first show. Later the window may have been moved or
+        # resized by the UI (the launcher dot and the expanded panel share a corner), so keep its geometry.
+        if self._position is not None and not self._placed:
             window.move(*self._position)
+        self._placed = True
         window.show()
 
     def hide(self) -> None:

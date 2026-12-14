@@ -6,7 +6,11 @@ from src.pipeline.engine import DisplayStatus
 
 OVERLAY_WIDTH = 380
 OVERLAY_HEIGHT = 540
-COLLAPSED_WIDTH = 176
+MIN_OVERLAY_WIDTH = 368  # the header row needs ~364px with its buttons; narrower would clip them
+MIN_OVERLAY_HEIGHT = 220
+MAX_OVERLAY_SIZE = 16777215  # Qt's QWIDGETSIZE_MAX
+RESIZE_GRIP_PX = 14
+LAUNCHER_SIZE = 44  # the round, collapsed trigger shown by default; clicking it opens the full overlay
 PANEL_RGBA = (16, 18, 24, 226)
 PANEL_RADIUS = 14
 

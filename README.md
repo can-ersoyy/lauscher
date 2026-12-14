@@ -4,6 +4,8 @@ An audio-first, local desktop study companion overlay (`lauscher`) that listens 
 
 Designed to run completely locally within a **4 GB VRAM** budget and enter a **dormant sleep state** (0 MB active inference VRAM, near-0% CPU) when no speech is playing.
 
+![Lauscher demo: the launcher dot opens the overlay, then live transcript, insight cards, and a grounded quick-ask answer](assets/demo.gif)
+
 ---
 
 ## Architecture Overview

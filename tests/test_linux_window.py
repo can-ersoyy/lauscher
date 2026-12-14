@@ -58,6 +58,18 @@ def test_show_is_a_no_op_error_free_before_attach() -> None:
         QtOverlayWindowManager().show()
 
 
+def test_reshowing_keeps_the_geometry_the_ui_chose(window: QWidget) -> None:
+    manager = QtOverlayWindowManager()
+    manager.attach(window)
+    manager.set_position(10, 20)
+    manager.show()
+    assert window.pos().x() == 10 and window.pos().y() == 20
+    window.move(300, 400)  # the UI moved itself, e.g. when the launcher dot expanded
+    manager.hide()
+    manager.show()
+    assert window.pos().x() == 300 and window.pos().y() == 400
+
+
 def test_native_pinning_is_reported_false_off_x11(qapp: QApplication) -> None:
     # offscreen is neither xcb nor wayland; pinning must not be advertised there.
     assert QtOverlayWindowManager().supports_native_pinning is False

@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator, Callable
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from src.core.models import InsightCard, InsightCategory  # noqa: E402
@@ -21,7 +23,14 @@ from src.pipeline.engine import (  # noqa: E402
     TranscriptAdded,
 )
 from src.ui.overlay import OverlayWidget  # noqa: E402
-from src.ui.theme import COLLAPSED_WIDTH, OVERLAY_WIDTH  # noqa: E402
+from src.ui.theme import (  # noqa: E402
+    LAUNCHER_SIZE,
+    MIN_OVERLAY_HEIGHT,
+    MIN_OVERLAY_WIDTH,
+    OVERLAY_HEIGHT,
+    OVERLAY_WIDTH,
+    STATUS_COLOURS,
+)
 from src.ui.widgets import MAX_FEED_CARDS, InsightCardWidget  # noqa: E402
 
 
@@ -118,16 +127,55 @@ def test_feed_is_capped_at_the_most_recent_cards(overlay: OverlayWidget, engine:
     assert overlay.feed.card_count == MAX_FEED_CARDS
 
 
-def test_collapse_shows_only_the_pill_and_restores_the_panel(overlay: OverlayWidget) -> None:
-    overlay.set_collapsed(True)
+def test_starts_as_a_round_launcher_dot(overlay: OverlayWidget) -> None:
     assert overlay.is_collapsed
+    assert overlay.width() == overlay.height() == LAUNCHER_SIZE
+    assert not overlay._dot.isHidden()  # noqa: SLF001
     assert overlay._body.isHidden()  # noqa: SLF001
-    assert overlay.width() == COLLAPSED_WIDTH
+    assert overlay._header.isHidden()  # noqa: SLF001
 
-    overlay.set_collapsed(False)
+
+def test_clicking_the_dot_expands_and_the_collapse_button_returns_to_it(overlay: OverlayWidget) -> None:
+    QTest.mouseClick(overlay._dot, Qt.MouseButton.LeftButton)  # noqa: SLF001
     assert not overlay.is_collapsed
-    assert not overlay._body.isHidden()  # noqa: SLF001
     assert overlay.width() == OVERLAY_WIDTH
+    assert overlay.height() == OVERLAY_HEIGHT
+    assert not overlay._body.isHidden()  # noqa: SLF001
+    assert overlay._dot.isHidden()  # noqa: SLF001
+
+    overlay._collapse_btn.click()  # noqa: SLF001
+    assert overlay.is_collapsed
+    assert overlay.width() == LAUNCHER_SIZE
+    assert overlay._body.isHidden()  # noqa: SLF001
+
+
+def test_toggling_keeps_the_top_right_corner_fixed(overlay: OverlayWidget) -> None:
+    overlay.show()
+    overlay.move(900, 40)
+    right = overlay.x() + overlay.width()
+    overlay.set_collapsed(False)
+    assert overlay.x() + overlay.width() == right
+    assert overlay.y() == 40
+    overlay.set_collapsed(True)
+    assert overlay.x() + overlay.width() == right
+    assert overlay.y() == 40
+
+
+def test_dragging_the_dot_does_not_expand_the_overlay(overlay: OverlayWidget) -> None:
+    dot = overlay._dot  # noqa: SLF001
+    clicks: list[None] = []
+    dot.clicked.connect(lambda: clicks.append(None))
+    QTest.mousePress(dot, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+    QTest.mouseMove(dot, QPoint(40, 40))
+    QTest.mouseRelease(dot, Qt.MouseButton.LeftButton, pos=QPoint(40, 40))
+    assert clicks == []
+    assert overlay.is_collapsed
+
+
+def test_dot_shows_the_engine_status_colour(overlay: OverlayWidget, engine: FakeEngine) -> None:
+    engine.emit(StatusChanged(DisplayStatus.LISTENING))
+    assert "Listening" in overlay._dot.toolTip()  # noqa: SLF001
+    assert overlay._dot._colour == STATUS_COLOURS[DisplayStatus.LISTENING]  # noqa: SLF001
 
 
 def test_engine_error_shows_the_banner(overlay: OverlayWidget, engine: FakeEngine) -> None:
@@ -202,3 +250,28 @@ def test_hiding_the_overlay_hides_the_transcript_window(overlay: OverlayWidget) 
     assert not overlay._transcript_window.isVisible()
     overlay.show()  # the user still wants it open, so it comes back with the overlay
     assert overlay._transcript_window.isVisible()
+
+
+def test_expanded_panel_size_is_kept_across_collapse_and_expand(overlay: OverlayWidget) -> None:
+    overlay.set_collapsed(False)
+    overlay.resize(520, 700)  # what a compositor-driven resize would leave behind
+    overlay.set_collapsed(True)
+    assert overlay.width() == overlay.height() == LAUNCHER_SIZE
+    overlay.set_collapsed(False)
+    assert (overlay.width(), overlay.height()) == (520, 700)
+    overlay.set_collapsed(True)
+
+
+def test_expanded_panel_cannot_shrink_below_its_minimum(overlay: OverlayWidget) -> None:
+    overlay.set_collapsed(False)
+    overlay.resize(50, 50)
+    assert overlay.width() == MIN_OVERLAY_WIDTH
+    assert overlay.height() == MIN_OVERLAY_HEIGHT
+    overlay.set_collapsed(True)
+
+
+def test_resize_grip_is_only_visible_when_expanded(overlay: OverlayWidget) -> None:
+    assert overlay._grip.isHidden()  # noqa: SLF001
+    overlay.set_collapsed(False)
+    assert not overlay._grip.isHidden()  # noqa: SLF001
+    overlay.set_collapsed(True)
